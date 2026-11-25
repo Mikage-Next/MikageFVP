@@ -20,7 +20,7 @@ pub mod parser;
 pub mod text_patch;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct SavedStackInfo {
+pub struct SavedStackInfo {
     stack_base: usize,
     stack_pos: usize,
     return_addr: usize,
