@@ -33,14 +33,14 @@ impl RenderTargetReadback {
         });
 
         // Ensure the mapping completes.
-        device.poll(wgpu::Maintain::Wait);
+        device.poll(wgpu::PollType::wait_indefinitely());
 
         // Propagate mapping failure loudly (you can change to Result if preferred).
         rx.recv()
             .expect("map_async callback dropped")
             .expect("buffer map failed");
 
-        let mapped = slice.get_mapped_range();
+        let mapped = slice.get_mapped_range().expect("mapped above");
 
         // Strip per-row padding.
         let mut out = vec![0u8; height * dst_bpr];
@@ -106,7 +106,7 @@ impl RenderTarget {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
 
@@ -246,8 +246,10 @@ impl RenderTarget {
         label: Option<&'a str>,
     ) -> wgpu::RenderPass<'a> {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            multiview_mask: None,
             label,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view: &self.view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -283,15 +285,15 @@ impl RenderTarget {
         });
 
         encoder.copy_texture_to_buffer(
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            wgpu::ImageCopyBuffer {
+            wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
-                layout: wgpu::ImageDataLayout {
+                layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_bytes_per_row),
                     rows_per_image: Some(height),

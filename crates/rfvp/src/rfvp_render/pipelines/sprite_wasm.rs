@@ -88,8 +88,8 @@ impl SpritePipeline {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rfvp_render.sprite_pipeline_layout.wasm"),
-            bind_group_layouts: &[&layouts.texture, &pc_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layouts.texture), Some(&pc_bind_group_layout)],
+            immediate_size: 0,
         });
 
         let vertex_layout = wgpu::VertexBufferLayout {
@@ -143,7 +143,7 @@ impl SpritePipeline {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
             })
         };
         let pipeline = make_pipeline(wgpu::BlendState::ALPHA_BLENDING);

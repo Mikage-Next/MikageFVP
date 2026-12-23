@@ -406,7 +406,7 @@ impl Resources {
 
     pub fn set_video(&mut self, ctx: &Context, index: u32, mut src: Box<dyn VideoSource>) {
         let [w, h] = src.size();
-        let blank = ColorImage::new([w as usize, h as usize], Color32::TRANSPARENT);
+        let blank = ColorImage::filled([w as usize, h as usize], Color32::TRANSPARENT);
         let handle = ctx.load_texture(format!("vid_{index}"), blank, TextureOptions::LINEAR);
         self.videos.insert(index, (src, handle));
     }
@@ -416,6 +416,7 @@ impl Resources {
         for (_idx, (src, tex)) in self.videos.iter_mut() {
             if let Some(frame) = src.update(dt) {
                 let color_image = ept::image::ColorImage {
+                    source_size: egui::vec2(frame.width as f32, frame.height as f32),
                     size: [frame.width, frame.height],
                     pixels: frame
                         .rgba

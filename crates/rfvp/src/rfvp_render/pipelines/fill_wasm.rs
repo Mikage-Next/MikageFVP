@@ -65,8 +65,8 @@ impl FillPipeline {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rfvp_render.fill_pipeline_layout.wasm"),
-            bind_group_layouts: &[&pc_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&pc_bind_group_layout)],
+            immediate_size: 0,
         });
 
         let vertex_layout = wgpu::VertexBufferLayout {
@@ -107,7 +107,7 @@ impl FillPipeline {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
         });
 
         Self {

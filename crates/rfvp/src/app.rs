@@ -1131,21 +1131,19 @@ impl App {
 
         // Pass 2: present to the swapchain with aspect-preserving scaling.
         let output = match self.surface.get_current_texture() {
-            Ok(o) => o,
-            Err(wgpu::SurfaceError::Lost) | Err(wgpu::SurfaceError::Outdated) => {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 // Recreate swapchain.
                 self.surface
                     .configure(&self.resources.device, &self.surface_config);
 
                 return Ok(());
             }
-            Err(wgpu::SurfaceError::Timeout) => {
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
                 // Skip a frame.
                 return Ok(());
             }
-            Err(e) => {
-                return Err(e.into());
-            }
+            wgpu::CurrentSurfaceTexture::Validation => return Err(anyhow::anyhow!("surface validation failed")),
         };
 
         let view = output
@@ -1154,8 +1152,10 @@ impl App {
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                multiview_mask: None,
                 label: Some("rfvp present pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1286,7 +1286,7 @@ impl App {
             }
         }
 
-        output.present();
+        self.resources.queue.present(output);
 
         Ok(())
     }
@@ -1317,15 +1317,15 @@ impl App {
         };
 
         let output = match hud_surface.get_current_texture() {
-            Ok(o) => o,
-            Err(wgpu::SurfaceError::Lost) | Err(wgpu::SurfaceError::Outdated) => {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 hud_surface.configure(&self.resources.device, hud_cfg);
                 return Ok(());
             }
-            Err(wgpu::SurfaceError::Timeout) => {
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
                 return Ok(());
             }
-            Err(e) => return Err(e.into()),
+            wgpu::CurrentSurfaceTexture::Validation => return Err(anyhow::anyhow!("surface validation failed")),
         };
 
         let view = output
@@ -1342,8 +1342,10 @@ impl App {
         // Clear HUD window to black.
         {
             let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                multiview_mask: None,
                 label: Some("hud clear"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1529,7 +1531,7 @@ impl App {
 
         self.resources.queue.submit(Some(encoder.finish()));
 
-        output.present();
+        self.resources.queue.present(output);
 
         Ok(())
     }
@@ -2363,11 +2365,11 @@ impl AppBuilder {
         let backends = wgpu::Backends::GL;
 
         #[cfg(not(target_arch = "wasm32"))]
-        let backends = wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::all());
+        let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all());
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
         // Main surface
@@ -2390,8 +2392,11 @@ impl AppBuilder {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: None,
+                    experimental_features: Default::default(),
+                    memory_hints: Default::default(),
+                    trace: Default::default(),
                     #[cfg(not(target_arch = "wasm32"))]
-                    required_features: wgpu::Features::PUSH_CONSTANTS,
+                    required_features: wgpu::Features::IMMEDIATES,
                     #[cfg(target_arch = "wasm32")]
                     required_features: wgpu::Features::empty(),
                     #[cfg(not(target_arch = "wasm32"))]
@@ -2401,7 +2406,7 @@ impl AppBuilder {
 
                         // The renderer uses <= 80 bytes of push constants today.
                         // Requesting 256 will fail on some Android/Vulkan drivers (including some emulators).
-                        limits.max_push_constant_size = 80;
+                        limits.max_immediate_size = 80;
 
                         limits
                     },
@@ -2409,7 +2414,6 @@ impl AppBuilder {
                     #[cfg(target_arch = "wasm32")]
                     required_limits: adapter.limits(),
                 },
-                None,
             )
             .await
             .expect("Failed to create device");
@@ -2418,6 +2422,7 @@ impl AppBuilder {
         let swapchain_format = swapchain_capabilities.formats[0];
 
         let config = wgpu::SurfaceConfiguration {
+            color_space: Default::default(),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: swapchain_format,
             width: size.width.max(1),
@@ -2442,6 +2447,7 @@ impl AppBuilder {
                 .unwrap_or(hs_caps.formats[0]);
             let hud_size = hw.inner_size();
             let hud_cfg = wgpu::SurfaceConfiguration {
+                color_space: Default::default(),
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: hud_format,
                 width: hud_size.width.max(1),
@@ -2518,10 +2524,10 @@ impl AppBuilder {
         }
 
         let (sw, sh) = (surface_size.0.max(1), surface_size.1.max(1));
-        let backends = wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::all());
+        let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
         let surface = {
@@ -2538,16 +2544,18 @@ impl AppBuilder {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: None,
-                    required_features: wgpu::Features::PUSH_CONSTANTS,
+                    experimental_features: Default::default(),
+                    memory_hints: Default::default(),
+                    trace: Default::default(),
+                    required_features: wgpu::Features::IMMEDIATES,
                     required_limits: wgpu::Limits {
-                        max_push_constant_size: 80,
+                        max_immediate_size: 80,
                         // The renderer uses <= 80 bytes of push constants today.
                         // Requesting 256 will fail on some Android/Vulkan drivers (including some emulators).
                         ..wgpu::Limits::downlevel_webgl2_defaults()
                             .using_resolution(adapter.limits())
                     },
                 },
-                None,
             )
             .await
             .expect("Failed to create device");
@@ -2556,6 +2564,7 @@ impl AppBuilder {
         let swapchain_format = swapchain_capabilities.formats[0];
 
         let config = wgpu::SurfaceConfiguration {
+            color_space: Default::default(),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: swapchain_format,
             width: sw,
@@ -2626,10 +2635,10 @@ impl AppBuilder {
         }
 
         let (sw, sh) = (surface_size_px.0.max(1), surface_size_px.1.max(1));
-        let backends = wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::all());
+        let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
         let surface = {
@@ -2648,16 +2657,18 @@ impl AppBuilder {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: None,
-                    required_features: wgpu::Features::PUSH_CONSTANTS,
+                    experimental_features: Default::default(),
+                    memory_hints: Default::default(),
+                    trace: Default::default(),
+                    required_features: wgpu::Features::IMMEDIATES,
                     required_limits: wgpu::Limits {
-                        max_push_constant_size: 80,
+                        max_immediate_size: 80,
                         // The renderer uses <= 80 bytes of push constants today.
                         // Requesting 256 will fail on some Android/Vulkan drivers (including some emulators).
                         ..wgpu::Limits::downlevel_webgl2_defaults()
                             .using_resolution(adapter.limits())
                     },
                 },
-                None,
             )
             .await
             .expect("Failed to create device");
@@ -2666,6 +2677,7 @@ impl AppBuilder {
         let swapchain_format = swapchain_capabilities.formats[0];
 
         let config = wgpu::SurfaceConfiguration {
+            color_space: Default::default(),
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: swapchain_format,
             width: sw,
